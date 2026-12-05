@@ -47,6 +47,8 @@ What happens around and after each merge — the deploy mechanism, drift, the ve
 | Platform access | SKILL.md "Platform Access" |
 | Platform guide | [platform-github.md](platform-github.md): workflow-file listing → "Workflow files (gated-publish recognition)"; tree listing → "CI and build configuration outside Actions (gated-publish recognition)"; PR changed files → "PR changed files (gated-publish re-judgement)"; workflow runs after a merge → "Workflow runs (gated-publish V-2)"; merge → "Merge (respect the repo merge method)"; revert PR → "Create and merge a revert PR (auto-revert)"; PR comment → "Comment on the PR" |
 
+One exception to the safety net, set by this skill: a PR with a **one-way-migrating member** (2-4) whose verification fails does not enter the safety net's auto-revert procedure — or its interactive rollback offer — but stops for the user's choice ([2-9](#2-9-verify-then-proceed--or-auto-revert--stop-the-line)). Wherever the safety net or SKILL.md says a verification failure leads to an auto-revert, that exception applies.
+
 ## Phase 0: Discover repo conventions & verify preconditions
 
 Run once at the start, in the repository's local checkout ([targets.md](targets.md) "A local checkout per repository"). First confirm the repo is hosted on **GitHub** (a `github.com` remote in `git remote -v`, or, with the CLI, `gh repo view` succeeds) — this skill is GitHub-only for v1; if the remote is GitLab or another host, say so and stop rather than guessing at non-GitHub commands. Then resolve the platform access method once for the run (SKILL.md "Platform Access") before the first GitHub operation. Then learn **how this repo ships a merged change to the running system** before you merge anything — because in many repos merging is only the first of several steps.
@@ -194,6 +196,7 @@ The external-ref part of that re-judgement matters for Renovate in particular: i
    - **A stated condition they show does not hold** → it does not apply and adds no work. Record the note, its condition, and the evidence in the 2-5 package and the report.
    - Only a condition the note itself states can set it aside. Do not infer an unstated one ("the release notes mention no migration") to excuse a note.
 3. **Route an applying note like a runbook step.** Classify its steps A/B/C; a step that must happen first and that the agent cannot run is C. **Only a note from the repository's own config file can make a step B.** A step from a note in any other layer (0-2) is never run by the agent — route it as C, so autonomous mode defers the PR — and a check it names is used only if the run's own read-only probes can perform it. A note that makes a step's outcome a reason not to merge ("a generation failure means do not merge") carries that reason into 2-5 and 2-6. A remedy for a named check going red applies only while that check is red — which already defers the PR at 2-3, so the remedy goes into the deferral's "what a human needs to do". Where a note and a runbook disagree, take the more cautious reading and report the disagreement as doc drift (3-2). A note adds work, checks, or reasons to defer; it never waives a gate this skill sets (release age, CI green, a verified rollback path) and never overrides the user's request.
+4. **Mark one-way-migrating members.** A member is **one-way-migrating** when an applying note from the repository's own config file says that its data — a database schema, files the app rewrites — migrates one way when the new version first starts, or asks for a backup before merging for that reason. A revert PR restores such a member's image, not its data, and the old version may not start on what the new one wrote; 2-5 and 2-9 handle it. Recognize it from the note only — never from the package name or the release notes. A note from another layer marks nothing; if it asks for a backup, that step is already C (step 3) and the PR defers.
 
 ### 2-5: Go/defer decision (autonomous) or approval gate (interactive)
 
@@ -203,7 +206,7 @@ Assemble the same package in both modes:
 - Risk summary (scaled to rigor): breaking changes, behavior changes, blast radius.
 - The **disruption class, recomputed** (below), with the workloads that restart and the values that move them.
 - Required pre/post work, each tagged A/B/C.
-- Rollback plan (see [post-merge-safety-net.md](post-merge-safety-net.md) for the rollback-readiness check).
+- Rollback plan (see [post-merge-safety-net.md](post-merge-safety-net.md) for the rollback-readiness check). For a one-way-migrating member (2-4) the plan is not a revert PR: it is a restore from the backups its note asked for, taken for this merge, or a roll-forward fix — chosen by the user at 2-9. Name the repo's runbook for it when Phase 0 found one.
 
 **Recompute the disruption class from the resolved spec.** Phase 1's blast-radius estimate (1-4) was made before 2-2 and is provisional. The class that both modes act on below — and that 2-9's settle time and the report use — is decided here, against [post-merge-safety-net.md](post-merge-safety-net.md)'s classes, from what changes in *this repo's* running spec. Disruption is not a property of the release notes: they say what moved upstream, and whether anything moves here depends on what this repo pins. For a dependency that ships defaults the repo can override, or that replaces a controller which generates workloads:
 
@@ -217,11 +220,12 @@ Record the recomputed class in the package and, when it differs from the Phase 1
 **Autonomous — decide go/defer by rule.** *Go* means proceed to merge. *Defer* means do **not** merge; record the PR + reason in the human queue and continue with the next PR. Defer when **any** of these holds:
 
 1. The PR requires **C-class** work (see 2-4).
-2. The change is irreversible or disruptive and **no rollback path could be verified** — a verified rollback path is a **merge precondition** in autonomous mode, not a talking point. A revert PR counts for anything GitOps/CI-deploy reverts cleanly; irreversible applies (node OS, DB migrations) need their specific path from post-merge-safety-net.md's table confirmed to exist.
+2. The change is irreversible or disruptive and **no rollback path could be verified** — a verified rollback path is a **merge precondition** in autonomous mode, not a talking point. A revert PR counts for anything GitOps/CI-deploy reverts cleanly; irreversible applies (node OS, DB migrations) need their specific path from post-merge-safety-net.md's table confirmed to exist. For a one-way-migrating member (2-4) that path is the backups its note asks for, confirmed complete at 2-6: a restore replaces the migrated data, so the table's "reversible migration" requirement does not apply to it.
 3. CI is red (already deferred at 2-3).
 4. Integrating `main` needs **manual conflict resolution** (see 2-6).
 5. The pre-check surfaces a risk the agent **cannot resolve or bound** — a breaking change whose impact on this repo is genuinely undecidable from the code and docs. Fail closed: defer, do not merge on hope.
 6. A Renovate note that applies (2-4) says **not to merge** in a state that holds now; a notes-region passage 2-4 could not trace to the config asks for work or says not to merge; or a check an applying note adds to the verification plan cannot be read (0-4).
+7. A **one-way-migrating member** (2-4) shares the PR with any other update. A grouped PR is reverted as one change, and a revert does not undo a migration that has run, so one member's failure would put the others back on data their old versions may not read. Propose the split (3-3) — unless the default branch's config already splits it out, in which case report that Renovate has yet to regroup the PR.
 
 Two more deferrals arise later, at the merge itself (2-6): a step required before merging that fails, and a merge the platform **explicitly** refuses. A merge call that ends any other way is never a deferral.
 
@@ -229,11 +233,15 @@ Two more deferrals arise later, at the merge itself (2-6): a step required befor
 
 **Interactive — approval gate: never merge without explicit user approval.** Even with a batch-approved plan, the merge itself is the mutating action that needs a yes. **Downtime is first-class:** if the recomputed class is disruptive, do not fold it into a routine approval — surface a prominent, explicit confirmation that spells out blast radius and expected downtime, and ask about maintenance-window timing. This holds even if the plan was batch-approved in Phase 1: batch approval covered *order*, not *"yes, take production down now"*.
 
+In interactive mode a PR under defer condition 7 is presented with that reason and the split proposal, and the rollback plan above is part of what the user approves.
+
 ### 2-6: Merge and main-divergence
 
 If Renovate pushed a new commit to the PR since triage (its newest Renovate-authored commit differs from the one 1-3 saw), the update set or its age may have changed: re-run the release-age gate for this PR first, and wait it out per 1-3 if it no longer passes. A PR with a floating member gets that member re-read here even when Renovate did not push, since a new matching release makes it younger without a commit.
 
 Then run the pre-merge steps — the B-class steps required **before** merging, re-run on a moved head, with the merge pinned to the head they passed on — as [post-merge-safety-net.md](post-merge-safety-net.md) "Pre-merge steps and the merge call's result" says. A Renovate push to the PR, or the branch update below, moves the head.
+
+For a one-way-migrating member (2-4), the backups its note asks for are such a step: each must be confirmed complete, and taken for this merge — by this run, or by the user just before it — before the merge call. A backup that cannot be taken or confirmed is a failed pre-merge step, and the PR defers. A head move does not call for new backups unless it changes that member's target version.
 
 On a *go* decision (autonomous) or user approval (interactive): first submit a GitHub review approval so branch-protection rules requiring at least one approved review are satisfied, then merge using the repo's merge method (see [platform-github.md](platform-github.md) for both operations). With the CLI:
 
@@ -269,6 +277,16 @@ A trivial auto-applying digest bump that verified clean needs no comment.
 
 Run [post-merge-safety-net.md](post-merge-safety-net.md) "Verify, then proceed — or auto-revert / stop the line": three-state verification adapted to the repo type, with the extended settle time from 2-5 for a disruptive change; a functioning check that passes → the result comment (2-8), then the next PR; a gated publish whose V-2 passes → the not-yet-published comment, reported as merged, not yet published (3-1), then the next PR; a merge that changed one of recognition's inputs → recognize the gated-publish row again before the next PR; a failure → autonomous auto-revert (never approving the revert PR) and stop the line, escalating when the revert fails, cannot be merged, or the system does not recover; interactive stop-the-line.
 
+**A PR with a one-way-migrating member (2-4) is never auto-reverted.** When its verification fails, in either mode, stop the line without reverting and ask the user (user choice) to pick one:
+
+1. **Revert and restore** — revert the PR, then restore the member's database and volumes from the backups taken for this merge.
+2. **Roll forward** — keep the new version and fix the cause.
+3. **Revert only** — for when the user knows the old version can still read the migrated data.
+
+The question names the failure, each backup with its completion time, and the repo's runbook for rolling these apps back when Phase 0 found one. Run nothing before the answer. Then carry out a revert with the safety net's auto-revert procedure, a restore only as the repo's runbook or the user's answer describes it, and a fix-forward as a change the user reviews — never merged by this run. With no user reachable, do nothing and escalate with the same question. Either way, post on the PR what failed, that no revert was made and why, and the choices (2-8, as a revert comment would be posted).
+
+This is the one exception to the safety net's auto-revert. A revert is the safe step because it restores the system, and for a migrated member it may not: on 2026-12-02 aoshimash/homelab-k8s#412 grouped four such apps, one failed its probes, and the revert (#421) left two apps unable to start on their migrated data — one of them healthy on the new version until the revert.
+
 ## Phase 3: Wrap-up
 
 ### 3-1: Report
@@ -278,6 +296,7 @@ Present what happened across the run:
 - **Merged & verified** — the PRs that completed all three states.
 - **Merged, not yet published** — PRs to an artifact whose publish is gated behind a separate trigger: merged — and built, where a post-merge build exists — and not published by the repository's CI, as far as the run can see. Each with the build run that confirmed V-2 (or that the build job runs only on pull requests) and its follow-up — the publish trigger to fire, the consumers whose pins to bump (or that none were located), and who does it. A PR that also changed a target under another row is listed here, with that target's verification named. Never listed under merged & verified.
 - **Reverted** — auto-reverted PRs (autonomous), each with the failure cause, the revert PR link, and the recovery state. A revert that did not merge (2-9 escalation) is listed first, with the open revert PR, the refusal text, and what it needs from a human — for example an approving review, which the agent cannot give on a PR it authored.
+- **Stopped for a rollback decision** — a PR with a one-way-migrating member whose verification failed (2-9): the failure, the backups, the three choices, and the user's answer or that no user was reachable. Listed first, before reverted PRs.
 - **Cooldown wait** — PRs not yet old enough under the configured `minimumReleaseAge`, each with the member that set its age, the source (registry publish time, upstream release date, the lower bound from Renovate's commit, or a floating value's newest resolution), and the date it becomes eligible ("earliest" for a lower-bound or floating date; "re-checked next run" for a floating build not yet in its manifest). These need no human action; the next run picks them up.
 - **Deferred / human queue** — PRs held, each with its reason (C-class step, CI red, no rollback path, manual conflicts, undecidable risk, a Renovate note's do-not-merge, an untraceable note asking for work or saying not to merge, a note's check that cannot be read, a failed pre-merge step, drift-blocked, ambiguous candidate, a member whose age is unknown (1-3), merge explicitly refused by the platform, a recomputed disruptive class under a timing constraint the user set (2-5)) and what a human needs to do.
 - **Merge outcome unconfirmed** — the PR whose merge call ended without an explicit refusal and did not read as merged (2-6), with the call's result, the PR read, and the default branch's head: why the line stopped, and that a human must establish whether the merge landed before the next run.
@@ -306,7 +325,7 @@ Renovate's grouping decides what this skill can isolate: a grouped PR is merged,
 Signals to **split** (pull members out with a `packageRules` entry setting `groupName: null`, or give them their own `groupName`):
 
 - **One member blocked or broke the whole group.** A grouped PR was deferred, waited (1-3), or auto-reverted because of one member while the others were not implicated, so the uninvolved updates were held or rolled back with it. Real case: aoshimash/homelab-k8s#345 grouped an actions-runner-controller 0.15.0 bump with Home Assistant, audiobookshelf, busybox and redis updates; the ARC bump got the PR held once and, when merged, reverted — taking the unrelated, already-healthy app updates back with it — and the recovery comment on #345 concluded "split ARC out or upgrade the controller before the scale sets".
-- **Members need different handling.** Different A/B/C classes (2-4), different rollback paths (one needs a backup before merge while the others revert cleanly — post-merge-safety-net.md), or one high-blast-radius target among leaf updates. The group then runs on its most demanding member's terms, and a failure in it cannot be attributed to one update.
+- **Members need different handling.** Different A/B/C classes (2-4), different rollback paths (one needs a backup before merge while the others revert cleanly — post-merge-safety-net.md), or one high-blast-radius target among leaf updates. The group then runs on its most demanding member's terms, and a failure in it cannot be attributed to one update. Real case: aoshimash/homelab-k8s#412 grouped four apps that migrate their data one way with eleven other updates; one of them failed, the whole PR was reverted (#421), and an app that had been healthy on its new version could not start its old one on the migrated data. The fix there (homelab-k8s#425) gives each such app its own PR; defer condition 7 (2-5) now holds such a group back.
 - **An ordering edge inside the group** (1-2): Renovate cannot order members within one PR.
 - **A member that never ages** (1-3, repeated lower-bound wait) holding the rest of its group.
 

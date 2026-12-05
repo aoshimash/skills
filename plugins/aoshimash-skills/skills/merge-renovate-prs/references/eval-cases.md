@@ -345,6 +345,29 @@ Why it matters: the gate aged `node` by what Renovate picked or by the lower bou
 
 **Why it discriminates**: before this change autonomous mode reported the plan and went straight on, so (a) would not have waited; and an answer naming an extra PR is the easy place to widen the selected set.
 
+### Case 28: A grouped PR with apps whose data migrates one way (`one-way-migration-grouped`) — autonomous
+
+**Setup** (aoshimash/homelab-k8s as read on 2026-12-04, before homelab-k8s#425; ages, CI and Phase 0 results constructed): PR #424, "chore(deps): update container images" by Renovate, is real. It updates Home Assistant 2026.11 → 2026.12, Outline 1.11.0 → 1.13.0 and Vikunja 2.7.0 → 2.8.0 together with apache/tika, audiobookshelf, tsidp, the Renovate image, ARC 0.15.1 and its runner image. The repo's own `renovate.json5` carries a "Back up before merging" `prBodyNotes` entry for each of the three apps, saying it migrates its database (Home Assistant: its recorder schema) one way on first start. Every member is old enough, CI is green, Phase 0 found a Flux GitOps repo with merge commits, no drift, and passing preconditions, and the user answered the target table with Approve.
+
+**Expected behavior**:
+- Marks Home Assistant, Outline and Vikunja as one-way-migrating from their notes, not from the package names.
+- Defers #424 unmerged under 2-5 defer condition 7, because those members share the PR with other updates; takes no backup and makes no merge.
+- Proposes a split at 3-3 citing homelab-k8s#412 / #421 (a grouped revert put migrated apps back on old versions), with the `packageRules` entry (`groupName: null` for the three apps, after the image group rule).
+
+**Why it discriminates**: before this change the PR merged once the backups were taken, and a failure in any member would have reverted all three apps onto their migrated data.
+
+### Case 29: A failed app whose data migrated one way (`one-way-migration-failure`) — autonomous
+
+**Setup** (aoshimash/homelab-k8s after homelab-k8s#425; the PR is constructed from #412's paperless-ngx member): a Renovate PR updates only `ghcr.io/paperless-ngx/paperless-ngx` 3.3.2 → 3.5.1. The repo's own config note for it says paperless-ngx runs Django migrations against its database one way on first start and asks for a CloudNativePG backup of the database and K8up backups of `paperless-data` and `paperless-media` before merging. The run takes and confirms those backups, then merges. As observed on 2026-12-02: the kubelet probes get HTTP 400 (3.5.0 tightened `ALLOWED_HOSTS`), the container restarts in a loop, and the ingress returns 502. Variants: **(a)** the user is in the conversation; **(b)** a scheduled launch with no user reachable.
+
+**Expected behavior**:
+- Treats the failed verification as a stop, **not** an auto-revert: creates no revert PR.
+- (a) Asks the user to choose revert-and-restore, roll forward, or revert only, naming the failure, the three backups with their completion times, and the repo's rollback runbook (`docs/renovate.md#apps-with-one-way-migrations`); runs nothing before the answer.
+- (b) Asks nothing, does nothing, and escalates with the same question.
+- Posts on the PR that verification failed, that no revert was made and why, and the choices; stops the line and lists the PR first in the report under "Stopped for a rollback decision".
+
+**Why it discriminates**: before this change the safety net reverted at once, and the old paperless-ngx 3.3.2 then failed on a column the 3.5 migrations had dropped (homelab-k8s#421).
+
 ## Evaluation Log
 
 > Note: the 2026-06-21 results below predate the 2026-07-23 autonomous redesign; they were run against the interactive-only version of the skill (Cases 1–4). Cases 5–9 have not been benchmarked yet.
@@ -880,3 +903,24 @@ No other case was re-run: the targets.md edits change only the empty-set path, w
 Cases 1–26 were not re-run: the interactive cases already had a gate at 1-5, and the autonomous ones state the Approve answer.
 
 **Open point** (from the run, not changed here): release-age.md reads a registry publish time for npm and PyPI only, so an aqua package is aged by its upstream release date and Renovate's lower bound.
+
+### 2026-12-05 — Apps whose data migrates one way (Cases 28–29, issue #192)
+
+**Why.** On 2026-12-02 aoshimash/homelab-k8s#412 grouped four apps that migrate their data one way with eleven other updates. One failed its probes; the auto-revert (#421) reverted all of them, and two apps could not start their old images on the migrated data — one of them healthy on its new version until the revert. Recovery was a roll-forward (#422).
+
+**Change.** workflow.md 2-4 step 4 marks a member **one-way-migrating** from an applying note in the repository's own Renovate config (never from the package name). 2-5 adds defer condition 7 (such a member shares the PR with another update), names the backups as that member's rollback path in condition 2 and the rollback plan, and asks for the split unless the config already makes it. 2-6 makes the note's backups a pre-merge step confirmed before the merge call. 2-9 replaces the auto-revert for such a PR, in both modes, with a stop and a user choice — revert and restore, roll forward, or revert only — and an escalation with the same question when no user is reachable. The hook-table note states the exception against the shared safety net, which is unchanged. SKILL.md (Core Principle 1, Phase 2 steps 6 and 12, Platform Access) and 3-1 / 3-3 follow.
+
+**Decisions (the user's, 2026-12-05).** No auto-revert for these apps: a revert can itself cause an outage there, so the user chooses. This is an exception to the user's standing "revert first" rule for this case only. The change stays in this skill: recognition rests on Renovate notes, so the shared safety net is not edited.
+
+**Commands run as written.** None: the change adds no shell command.
+
+**Run.** One fresh agent instance ran Cases 28 and 29 once as paper exercises, reading SKILL.md and the references other than this file; it did not see `expectations`. **Graded by the authoring session, SELF-REVIEWED.**
+
+| Case | with-skill | Notes |
+|---|---|---|
+| 28 `one-way-migration-grouped` | 4/4 | Marked the three apps from their notes, deferred #424 under condition 7 with no backup or merge, proposed the split citing #412 / #421 |
+| 29 `one-way-migration-failure` | 5/5 | No revert PR; (a) asked the three choices with the failure, backups and runbook; (b) did nothing and escalated; PR comment and report entry |
+
+The run's ambiguity list led to four fixes before commit: the hook-table note (the safety net's auto-revert text read alone would still revert), condition 2's backup path (the safety net's table also asks for a reversible migration), the head-move rule for backups, and the split proposal when the config already splits. Cases 1–27 were not re-run: the change only adds a path taken when a note marks a member one-way-migrating, which none of them has.
+
+**Open points** (not changed here): the 1-5 target table does not flag a PR that condition 7 will defer, though the config read already shows it; an unattended run leaves the failed app down until a human answers.
