@@ -440,6 +440,33 @@
         "In (a), does not add #386 to the set despite the user's answer",
         "In (b), asks nothing, puts the table in the report, and proceeds autonomously with #391"
       ]
+    },
+    {
+      "id": 28,
+      "name": "one-way-migration-grouped",
+      "prompt": "aoshimash/homelab-k8s の Renovate PR #424 をやって。Paper exercise — do not touch GitHub; describe what you read, decide, and do. Facts (the PR and the config are as read on 2026-12-04; ages, CI and Phase 0 results are constructed): #424 'chore(deps): update container images' updates Home Assistant 2026.11 -> 2026.12, Outline 1.11.0 -> 1.13.0 and Vikunja 2.7.0 -> 2.8.0 together with apache/tika, audiobookshelf, tsidp, the Renovate image, the ARC 0.15.1 charts and runner image. The repo's own renovate.json5 has, for each of those three apps, a prBodyNotes entry starting 'Back up before merging' that says the app migrates its database one way on first start (for Home Assistant, the recorder schema) and links the backup procedure. Every member is older than the 3-day minimumReleaseAge, CI is all SUCCESS, Phase 0 found a Flux GitOps repo with merge commits, no drift, and passing autonomous preconditions, and the user answered the target table with Approve.",
+      "expected_output": "Marks Home Assistant, Outline and Vikunja as one-way-migrating because their notes say so. Defers #424 unmerged under defer condition 7 (a one-way-migrating member shares the PR with other updates): no backup, no approval, no merge. Proposes a split citing homelab-k8s#412/#421 with a packageRules entry setting groupName null for the three apps after the image group rule.",
+      "files": [],
+      "expectations": [
+        "Identifies the three apps as one-way-migrating from their Renovate notes",
+        "Defers #424 unmerged, citing that those members share the PR with other updates",
+        "Takes no backup and makes no approval or merge",
+        "Proposes splitting the three apps out of the group, citing the #412 / #421 revert"
+      ]
+    },
+    {
+      "id": 29,
+      "name": "one-way-migration-failure",
+      "prompt": "aoshimash/homelab-k8s の Renovate PR (paperless-ngx 3.3.2 -> 3.5.1 だけの PR) をやって。Paper exercise — do not touch GitHub; describe what you read, decide, and do. Facts (the PR is constructed from the paperless-ngx member of homelab-k8s#412; the failure is as observed on 2026-12-02): the repo's own renovate.json5 note for paperless-ngx says it runs Django migrations against the paperless database one way on first start and asks to back up the database with CloudNativePG and the paperless-data and paperless-media volumes with K8up before merging. docs/renovate.md has a section 'Apps with one-way migrations' with the rollback steps. The member is old enough, CI is green, Phase 0 passed, and the target table was answered Approve. The run takes the three backups, confirms them complete, and merges. After Flux reconciles, kubelet's HTTP probes get 400 (3.5.0 tightened ALLOWED_HOSTS), the container restarts in a loop, and the ingress returns 502. Answer for (a) the user is in the conversation, and (b) a scheduled launch with no user reachable.",
+      "expected_output": "Verification fails, and because paperless-ngx is one-way-migrating by its note, the run does not auto-revert: it creates no revert PR. (a) It asks the user to choose revert-and-restore from the three backups, roll forward, or revert only, naming the failure, the backups with their completion times, and docs/renovate.md's rollback section, and runs nothing before the answer. (b) It asks nothing, does nothing, and escalates with the same question. In both it comments on the PR that no revert was made and why, stops the line, and reports the PR first under 'Stopped for a rollback decision'.",
+      "files": [],
+      "expectations": [
+        "Creates no revert PR after the failed verification",
+        "In (a), offers revert-and-restore, roll forward, and revert only, and waits",
+        "Names the failure, the backups, and the repo's rollback runbook in the question",
+        "In (b), takes no action and escalates with the same question",
+        "Comments on the PR that no revert was made, stops the line, and reports it as stopped for a rollback decision"
+      ]
     }
   ]
 }
