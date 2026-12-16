@@ -10,6 +10,7 @@ GitHub-only for v1. The commands are written for the `gh` CLI and are the refere
 - [Read a PR: diff, files, body, branch, labels](#read-a-pr-diff-files-body-branch-labels)
 - [Read an upstream file at a tag](#read-an-upstream-file-at-a-tag)
 - [Compare two upstream tags](#compare-two-upstream-tags)
+- [Upstream issues since a release](#upstream-issues-since-a-release)
 - [Release age (the cooldown gate)](#release-age-the-cooldown-gate)
 - [CI status (the merge gate)](#ci-status-the-merge-gate)
 - [Workflow files (gated-publish recognition)](#workflow-files-gated-publish-recognition)
@@ -21,6 +22,7 @@ GitHub-only for v1. The commands are written for the `gh` CLI and are the refere
 - [Resolve sibling / superseded PRs](#resolve-sibling--superseded-prs)
 - [main divergence: update branch](#main-divergence-update-branch)
 - [Comment on the PR](#comment-on-the-pr)
+- [Hold comment](#hold-comment)
 - [Read bot config](#read-bot-config)
 
 ## Access Method
@@ -40,8 +42,10 @@ Resolved once per run as SKILL.md "Platform Access" describes: a connector for G
   - **The workflow-file enumeration** of gated-publish recognition (below) is covered only by tools that return every file in a directory at a given ref with a signal that the listing is complete, read each file's content at that ref, and list every workflow with its state. A listing with no completeness signal does not cover it: a publishing workflow missing from it reads as "every publishing workflow is gated". The same test applies to the whole-tree listing for CI and build configuration outside Actions: a tool must return every path in the default branch's tree, recursively, with a signal that the listing is complete.
   - **The PR changed-file read** of the gated-publish re-judgement (below) is covered only by tools that return every file a PR changes, with its status and previous name, complete by the test above, together with the PR's changed-file count and head commit, and read a file's content at that head. A list that may stop short reads as "the PR changes no workflow file".
   - **The workflow-run reads** of gated-publish V-2 (below) are covered only by tools that return, for the settle read, every run on a given commit with each run's workflow path and status, complete by the test above; and, for the publish-run read, the runs of a given workflow created at or after a given time on **every** branch and tag and for every event, with each run's creation time. A tool confined to the default branch, or to one event, does not cover the publish-run read: it would return no rows for a tag-triggered or dispatched publish on another ref, which reads as a pass.
+  - **The upstream issue search** (below) is covered only by a tool that searches issues in a repository other than the target by creation date, and returns each issue's state, close time and title with the total and `incomplete_results`.
+  - **The hold-comment lookup** (below) is covered only by a tool that returns every comment on the PR, complete by the test above, with each comment's id, author login and full body. A list that may stop short reads as "no hold".
   - **The merge** is covered only by a tool that takes the repo's merge method, and the post-approval `mergeStateStatus` read only by one that returns it — without it a `BLOCKED` PR cannot be told from a mergeable one.
-  - **Writes** — approving a review, merging, updating a branch with the merge or the rebase form, creating and merging the revert PR (its merge-readiness read, below, is covered only by a tool returning the PR's state, merge state status and review decision, the base ref's classic-protection `requiresStatusChecks` and the types of every ruleset rule on it (from which `base_requires_checks` is derived), and every check run and commit status on its head with whether each is required for that PR, plus a total to compare the list against), closing with a comment, commenting — are covered by a tool that performs that write and reports whether it succeeded.
+  - **Writes** — approving a review, merging, updating a branch with the merge or the rebase form, creating and merging the revert PR (its merge-readiness read, below, is covered only by a tool returning the PR's state, merge state status and review decision, the base ref's classic-protection `requiresStatusChecks` and the types of every ruleset rule on it (from which `base_requires_checks` is derived), and every check run and commit status on its head with whether each is required for that PR, plus a total to compare the list against), closing with a comment, commenting, editing a comment — are covered by a tool that performs that write and reports whether it succeeded.
 - **Outside this choice**: local git (fetch, branches, revert, push) and the deploy tooling the verification plan uses (`kubectl`, Flux/Argo CLIs, `talosctl`, …) always run as written, whatever the method. So does chart rendering (`helm show chart`, `helm template` against the chart repository; workflow.md 2-5), which is not a GitHub operation, and so do the package registry reads of the release-age gate (npm and PyPI publish times; release-age.md step 1) and its read of the Node.js release index (release-age.md "Floating values"). When it is unavailable, 2-5 falls back to reading the templates, and leaves unresolved anything only a render settles.
 
 ## List the review-requested PRs
@@ -194,6 +198,25 @@ Read the last line:
 - `method failure` — a `gh api` call errored (an error response of any kind, a 404 included, or a network failure; a file read counts only after three tries). That is the access method failing, an **unknown** under SKILL.md "Platform Access", not a result about the code.
 
 The set is listed at the old tag only, which is enough: an import added or removed at the new tag edits a file already in the set, or adds one to a directory in it, and the compare shows that edit as a hit. It over-approximates: every non-test `.go` file counts, whatever its build constraints, and every changed file in a package directory is a hit, not only `.go` files — so when the set includes the repository's root package, as the tailscale operator's does, any changed root-level file (`VERSION.txt`, `flake.nix`) is a hit. What it does not cover: generating code in any language other than Go has no listing method here, so its in-repo imports cannot be listed and the check is **not established** — running the blocks on a repository with no root `go.mod` prints `not established` too, since block 1 reads `go.mod` only when the tree lists one; a Go module rooted in a subdirectory is not followed either, and lands in the same place; and dependencies outside the repository are not followed, which is why any `go.mod` or `go.sum` change is a hit. It is also costly: one API call per `.go` file in the set. For the tailscale operator at `v1.104.1` that was 239 packages and about 1,000 calls, roughly 7 minutes, against the authenticated rate limit of 5,000 calls an hour.
+
+## Upstream issues since a release
+
+Defects reported after a release (workflow.md 2-2). `{since}` is the publish time
+of the first release after the current version, `{target_published}` that of the
+target version, both in the `2026-12-01T20:23:57Z` form the releases API returns.
+
+```bash
+gh api --paginate -X GET search/issues \
+  -f q="repo:{owner}/{repo} is:issue created:>={since}" \
+  -f sort=created -f per_page=100 \
+  --jq '"total \(.total_count) incomplete \(.incomplete_results)", (.items[] | select(.state == "open" or .closed_at > "{target_published}") | [.number, .state, .comments, .title] | @tsv)'
+```
+
+The first line of each page gives the total. GitHub's search returns at most 1000
+results. When the total is over 300, or `incomplete` is `true`, run it again with a
+search term added to `q` for each version in the range and for each component this
+repo uses, and say in the risk summary that the search was narrowed. The search API
+has its own rate limit (30 requests a minute when authenticated).
 
 ## Release age (the cooldown gate)
 
@@ -496,6 +519,24 @@ gh pr comment {pr} --body "Applied & verified.
 - Merged and reconciled by Flux.
 - talosctl upgrade-k8s completed; all nodes on X.Y.Z.
 - All workloads Ready at expected replica counts; no regression."
+```
+
+## Hold comment
+
+The record [hold-record.md](hold-record.md) describes. Look it up first; `{me}` is
+the account the run is authenticated as (`gh api user --jq .login`).
+
+```bash
+# Every hold comment on the PR: id, author, body. Empty output with exit 0 = none.
+gh api --paginate "repos/{owner}/{repo}/issues/{pr}/comments?per_page=100" \
+  --jq '.[] | select(.body | contains("<!-- merge-renovate-prs:hold -->")) | {id, login: .user.login, body}'
+
+# None from {me}: create it. The body comes from a file, so upstream text in it
+# is never expanded by the shell.
+gh pr comment {pr} --body-file {file}
+
+# One from {me}: edit that comment in place.
+gh api --method PATCH "repos/{owner}/{repo}/issues/comments/{comment_id}" -F body=@{file}
 ```
 
 ## Read bot config

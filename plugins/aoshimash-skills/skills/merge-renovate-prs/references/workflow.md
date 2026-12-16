@@ -26,9 +26,11 @@ Pick the mode once, at the start of the run:
 - **Autonomous (default).** Use when the user asked to process/merge the dependency PRs without asking to be consulted per step. After Phase 0's precondition verification passes and, when a user is reachable, the user has confirmed the target table (1-5), there are **no approval gates**: the run proceeds through review → merge → apply → verify → (revert on failure) unattended, and ends with a report.
 - **Interactive.** Use when the user asked to confirm each step ("1個ずつ確認しながら", "check with me before merging"), or as the **fallback** when Phase 0's autonomous preconditions fail and are not cleared at run start (0-4 separates structural failures from recoverable ones) — in that case, state which precondition failed and why before continuing interactively.
 
+- **Review-only.** Use when the user asked for a review, a pre-check or a recommendation without merging, or asked for nothing to be written ("レビューだけして", "just tell me which are safe"). Run Phases 0 and 1 and, for every PR in turn, 2-1 through 2-5, then the report. 0-4 runs too: it builds the verification plan and its read-only probes, and a failed probe is reported rather than remediated. Write nothing to GitHub or the live environment: no comment, approval, branch update, merge, or credential remediation (0-4). The target table is shown without its question, because nothing follows that needs an approval, and 2-5 ends in a recommendation (merge / hold / wait) instead of a gate. Red CI is a hold, with the read-only diagnosis; a pending check is reported as pending. A due hold comment goes into the report as text ([hold-record.md](hold-record.md)). The report ends by asking what to do next: post the hold comments, merge the recommended PRs, or stop, offering only what applies. A yes to posting posts them after looking up each PR's existing hold comment and checking that its head has not moved. A yes to merging starts an autonomous or interactive run, whichever the user asks for, which repeats the pre-check, because CI, the PR's head and the upstream issues may have changed since.
+
 This file describes one repository's run. Which repository it runs on, and which of its PRs it may act on (the **selected set**), is resolved before Phase 0 ([targets.md](targets.md)); a run over several repositories runs this whole file once per repository, each in its own agent instance, and its user-choice questions reach the user through the parent (targets.md M-3).
 
-The two modes share every phase below; they differ only at the marked decision points. **Autonomous never converts a gate into silent risk-taking** — where interactive mode would ask a human, autonomous mode either decides by rule or defers the PR unmerged to the human queue.
+Autonomous and interactive share every phase below and differ only at the marked decision points; review-only stops where it says above. **Autonomous never converts a gate into silent risk-taking** — where interactive mode would ask a human, autonomous mode either decides by rule or defers the PR unmerged to the human queue.
 
 ## The post-merge safety net
 
@@ -36,10 +38,10 @@ What happens around and after each merge — the deploy mechanism, drift, the ve
 
 | Hook | Here |
 |---|---|
-| Modes | [Mode selection](#mode-selection): autonomous (default) and interactive |
+| Modes | [Mode selection](#mode-selection): autonomous (default) and interactive; review-only never reaches the safety net's merge and verification steps |
 | Run start | [Phase 0](#phase-0-discover-repo-conventions--verify-preconditions) |
 | Plan report | [1-5](#1-5-target-table-and-plan-gate) |
-| Per-PR plan sources | Renovate `prBodyNotes` ([0-4](#0-4-assemble-the-verification-plan--verify-autonomous-preconditions-autonomous-mode-only), joining at [2-4](#2-4-classify-prepost-work--the-abc-taxonomy)) |
+| Per-PR plan sources | Renovate `prBodyNotes` ([0-4](#0-4-assemble-the-verification-plan--verify-autonomous-preconditions-autonomous-and-review-only-modes), joining at [2-4](#2-4-classify-prepost-work--the-abc-taxonomy)) |
 | CI gate | [2-3](#2-3-ci-gate) |
 | Go/defer step | [2-5](#2-5-godefer-decision-autonomous-or-approval-gate-interactive); "no verified rollback path" is its condition 2 |
 | PR documentation step | [2-8](#2-8-document-on-the-pr) |
@@ -74,7 +76,7 @@ Note on native automerge: which packages Renovate automerges itself is the **use
 
 Run [post-merge-safety-net.md](post-merge-safety-net.md) "Start-of-run drift": changes already merged but not yet applied to the live environment. Autonomous excludes the PRs touching a drifted component (deferred, drift as the reason) and reports the drift; interactive asks whether to resolve it first. An unpublished merge to a gated-publish artifact is not drift; where it carries no not-yet-published comment — a human, Renovate's automerge, or an earlier version of this skill merged it — it goes under the report's follow-ups (3-1).
 
-### 0-4: Assemble the verification plan & verify autonomous preconditions (autonomous mode only)
+### 0-4: Assemble the verification plan & verify autonomous preconditions (autonomous and review-only modes)
 
 Run [post-merge-safety-net.md](post-merge-safety-net.md) "Verification plan and autonomous preconditions": assemble the per-target V-3 checks from human-authored sources (the user's request, the repo's docs, the repo-type baseline), apply the knowledge-gap rule, probe observability and the revert path, and classify a failed probe as structural or recoverable, with the credential-remediation rules there. Plan-report mentions there mean 1-5.
 
@@ -123,6 +125,8 @@ Interactive mode may additionally offer to scope the set: security-only, skip ma
 
 ### 1-5: Target table and plan gate
 
+Before building the table, look up each selected PR's hold comment ([hold-record.md](hold-record.md) "Reading it on the next run").
+
 Both modes show the plan around a **target table** — one row per selected PR, in the proposed order, with column headers in the user's language:
 
 | Column | Content |
@@ -132,7 +136,7 @@ Both modes show the plan around a **target table** — one row per selected PR, 
 | Blast radius | The provisional estimate from 1-4, marked provisional |
 | Release age | The PR's age and the source that set it (1-3), or the eligible date of a cooldown wait |
 | CI | Green, pending, or not green with the checks that are not — one read of 2-3's CI status, without waiting on pending checks |
-| Notes | What will keep the PR from merging this run on what was read so far — a cooldown wait, an unknown age, an unselected prerequisite, drift, CI not green, a superseded pair — and the constraint edges that touch it |
+| Notes | What will keep the PR from merging this run on what was read so far — a cooldown wait, a standing hold from an earlier run with the condition that clears it, an unknown age, an unselected prerequisite, drift, CI not green, a superseded pair — and the constraint edges that touch it |
 
 Below the table: the constraint edges, **the verification plan per target (which checks, from which source — user request / repo docs / baseline)**, anything excluded (ambiguous candidates, drift-blocked PRs), and any precondition remediated at run start (0-4) with its re-probe result.
 
@@ -164,6 +168,16 @@ Fetch release notes from the **primary source**: the bot PR body if it included 
 Then read the **actual diff/config** in the PR — what literally changed in this repo — not just the upstream prose. The changelog tells you what *could* matter; the diff tells you what *does* change here.
 
 For a dependency that ships **defaults the repo can override** — a Helm chart's values, an operator's default images and settings — the diff is often a single version line, and what changes here is decided by the defaults this repo does not override. Read those defaults at **both** release tags (for a chart, its `values.yaml` and the templates that consume them; [platform-github.md](platform-github.md) "Read an upstream file at a tag"), along with every place this repo sets them. 2-5 resolves them into the disruption class.
+
+**Search the upstream issue tracker for defects the notes cannot list.** Release notes describe what a release changed, not what it broke, so a defect found after the release appears only as an issue. Do this at every rigor, patches included, for each member whose version changes (a digest-only update names no version to search for):
+
+1. List the issues created since the first release after the current version, keeping those still open and those closed after the target release ([platform-github.md](platform-github.md) "Upstream issues since a release"). For a chart, search the application's repository with the application's versions, and the chart's own repository when it is a different one. When one member's releases come from several repositories, search the one whose code this repo runs.
+2. Read every title. Open, with their comments, the ones that describe a crash, a failed upgrade, a regression, data loss, or a broken feature in something this repo uses.
+3. Judge each against this repo's configuration, not its title. An issue is a report, not proof: look for a maintainer's confirmation, a reproduction, a linked fix, or the code path. A confirmed defect that breaks something this repo runs and is not fixed in the target version → 2-5 condition 8. One that plausibly matches this repo and can be neither confirmed nor ruled out → condition 5. The rest → name the ones opened, in one line, in the PR's risk summary.
+
+An upstream outside GitHub, or with issues turned off, is recorded as "issues not searched" in the risk summary and does not defer the PR. A search that fails is an unknown (SKILL.md "Platform Access"). Finding nothing means only that nothing was reported yet.
+
+When the PR carries a hold comment, read its clearing condition against the primary source here, and act on the result as [hold-record.md](hold-record.md) says. The record never replaces this review: a hold that cleared still gets the full pre-check.
 
 ### 2-3: CI gate
 
@@ -215,6 +229,8 @@ Assemble the same package in both modes:
 3. **A replaced controller changes what it generates unless a complete compare shows otherwise.** This holds whether or not any value changed. Whenever the update replaces a controller (a new operator image or binary), the workloads that controller generates depend on its code as well as on the values it is given, and a new controller can build them differently — another env var, label, or container field — and restart them while every value it is passed is unchanged. Treat them as changing unless a compare shows the code that generates them unchanged. Compare the controller's own source tags — the app version at each of the two chart versions, from the published chart's `appVersion` — not the chart's tags, which often differ (kube-prometheus-stack's chart 92.14.1 ships Prometheus Operator v0.94.2). The generating code is the generating package **and every in-repo package it imports, transitively** — the tailscale operator's `cmd/k8s-operator` imports `k8s-operator/apis/v1alpha1` and `kube/kubetypes`, among others, and a change in either can change the spec it builds. So list that package set at the old tag, then filter the compare to it: [platform-github.md](platform-github.md) "Compare two upstream tags" gives the reference method, which lists the set for Go modules only and treats any `go.mod` or `go.sum` change as a hit, since it does not follow modules outside the repository. Read the compare in both directions and union the changed files: the API's compare is three-dot, from the merge base to the second tag, so when the old tag sits on a release branch the new one does not contain (a backported patch), `{old}...{new}` omits that branch's changes and only `{new}...{old}` lists them. Each direction lists at most 300 changed files, so a list of exactly 300 may be truncated. That, a hit, a generating path that cannot be identified, or an import set that cannot be listed completely — a tree listing reported truncated, a Go module with no `go.mod` at the repository root, or generating code in a language the method does not cover — leaves the code unestablished, and the class is disruptive (step 4).
 4. **The changelog is never evidence of non-disruption for a floating default.** When this repo leaves a value at the upstream default, release notes that announce no restart — or say nothing, or only point elsewhere — and a diff that changes nothing but the version line say nothing about whether the workloads behind that default restart. Only the resolution does. When the resolution cannot be completed — a default set in code that cannot be located, a release-time value chart rendering cannot read, a consumer of the value that cannot be found, a chain that cannot be followed to an unchanged spec, a replaced controller whose generating code is not shown unchanged by a complete compare — the class is disruptive, under post-merge-safety-net.md's when-in-doubt rule. This covers reads that **completed** and could not settle the question — a list that may be truncated, templates that do not settle a value without a render, an import set that cannot be listed. A read the access method **fails to perform** (the call errors — a 404 included, since the reference command cannot tell a missing file from a missing repository or a denied read — or the method proves unable) is different: its result is an unknown under SKILL.md "Platform Access", which resolves it before the merge — autonomous defers the PR to the human queue and continues; interactive surfaces it. Deferring is the stricter outcome, since a disruptive class still merges when no timing constraint stands in the way.
 
+A PR that already defers under another condition below needs no disruption class: skip the resolution and say in the report that the class was not computed.
+
 Record the recomputed class in the package and, when it differs from the Phase 1 estimate, the estimate it replaced. The order is not reshuffled: it decides only when a PR runs, while how the PR is handled follows the recomputed class. A timing constraint from the user's request applies to that class, so a PR that recomputes as disruptive defers when the constraint cannot be honored now, however it was estimated.
 
 **Autonomous — decide go/defer by rule.** *Go* means proceed to merge. *Defer* means do **not** merge; record the PR + reason in the human queue and continue with the next PR. Defer when **any** of these holds:
@@ -226,6 +242,9 @@ Record the recomputed class in the package and, when it differs from the Phase 1
 5. The pre-check surfaces a risk the agent **cannot resolve or bound** — a breaking change whose impact on this repo is genuinely undecidable from the code and docs. Fail closed: defer, do not merge on hope.
 6. A Renovate note that applies (2-4) says **not to merge** in a state that holds now; a notes-region passage 2-4 could not trace to the config asks for work or says not to merge; or a check an applying note adds to the verification plan cannot be read (0-4).
 7. A **one-way-migrating member** (2-4) shares the PR with any other update. A grouped PR is reverted as one change, and a revert does not undo a migration that has run, so one member's failure would put the others back on data their old versions may not read. Propose the split (3-3) — unless the default branch's config already splits it out, in which case report that Renovate has yet to regroup the PR.
+8. A **known upstream defect** breaks something this repository runs, as it is configured here, and the PR's target version does not contain the fix. Defer even when a workaround or a recovery step is known: merging would cause a failure the run already expects, and the recovery step belongs in the hold comment for whoever decides to merge anyway.
+
+A deferral under condition 1, 2, 5, 7 or 8 whose reason the PR page does not show leaves a hold comment on the PR ([hold-record.md](hold-record.md)).
 
 Two more deferrals arise later, at the merge itself (2-6): a step required before merging that fails, and a merge the platform **explicitly** refuses. A merge call that ends any other way is never a deferral.
 
@@ -234,6 +253,8 @@ Two more deferrals arise later, at the merge itself (2-6): a step required befor
 **Interactive — approval gate: never merge without explicit user approval.** Even with a batch-approved plan, the merge itself is the mutating action that needs a yes. **Downtime is first-class:** if the recomputed class is disruptive, do not fold it into a routine approval — surface a prominent, explicit confirmation that spells out blast radius and expected downtime, and ask about maintenance-window timing. This holds even if the plan was batch-approved in Phase 1: batch approval covered *order*, not *"yes, take production down now"*.
 
 In interactive mode a PR under defer condition 7 is presented with that reason and the split proposal, and the rollback plan above is part of what the user approves.
+
+When the recommendation is to hold for a reason the PR page does not show, say in the same question that holding posts a hold comment, and post it when the user chooses to hold ([hold-record.md](hold-record.md)).
 
 ### 2-6: Merge and main-divergence
 
@@ -250,7 +271,7 @@ gh pr review {pr} --approve --body "Dependency update reviewed: release notes re
 gh pr merge {pr} --<method>
 ```
 
-**Then classify the merge call's result** per [post-merge-safety-net.md](post-merge-safety-net.md) "Pre-merge steps and the merge call's result": only an explicit refusal means "not merged"; read the PR after **every** merge call; merged → continue with 2-7 and verification; an explicit refusal → autonomous defers with the reason, interactive surfaces it; anything else that does not read as merged, or a read that fails, is a **merge outcome unconfirmed** that stops the line and escalates (SKILL.md "Platform Access").
+**Then classify the merge call's result** per [post-merge-safety-net.md](post-merge-safety-net.md) "Pre-merge steps and the merge call's result": only an explicit refusal means "not merged"; read the PR after **every** merge call; merged → mark a hold comment that this merge clears as cleared ([hold-record.md](hold-record.md)), then continue with 2-7 and verification; an explicit refusal → autonomous defers with the reason, interactive surfaces it; anything else that does not read as merged, or a read that fails, is a **merge outcome unconfirmed** that stops the line and escalates (SKILL.md "Platform Access").
 
 If the repo enforces CODEOWNERS or team-based required reviewers that an agent cannot satisfy, never bypass the check. Autonomous: defer the PR (reason: required review the agent cannot provide). Interactive: surface it and ask the user to approve.
 
@@ -267,11 +288,12 @@ Run [post-merge-safety-net.md](post-merge-safety-net.md) "Running the pre/post w
 
 ### 2-8: Document on the PR
 
-Post the safety net's comment types — pre-comment (manual steps), post-comment (result), the mandatory not-yet-published comment for a gated publish, and the mandatory revert comment — as [post-merge-safety-net.md](post-merge-safety-net.md) "Safety-net PR comments" says, with its discipline (only when there is something real to say, in English, doc drift surfaced rather than fixed). See [platform-github.md](platform-github.md) for the comment commands. This skill adds one comment type of its own, which that discipline counts as a comment the host requires:
+Post the safety net's comment types — pre-comment (manual steps), post-comment (result), the mandatory not-yet-published comment for a gated publish, and the mandatory revert comment — as [post-merge-safety-net.md](post-merge-safety-net.md) "Safety-net PR comments" says, with its discipline (only when there is something real to say, in English, doc drift surfaced rather than fixed). See [platform-github.md](platform-github.md) for the comment commands. This skill adds two comment types of its own, which that discipline counts as comments the host requires:
 
 - **Cooldown-wait comment:** the first time a PR waits on the lower bound at the release-age gate (1-3), one comment with the marker and earliest eligible date — the cross-run record [release-age.md](release-age.md) relies on. Not repeated on later waits.
+- **Hold comment:** when a PR is held for a reason the pre-check found and the PR page does not show, one comment with the marker, the reason, the clearing condition, and what merging anyway takes. Edited rather than repeated ([hold-record.md](hold-record.md)).
 
-A trivial auto-applying digest bump that verified clean needs no comment.
+A PR merged after a hold cleared always gets the post-comment: the hold was the real risk, and the result says whether it materialized. A trivial auto-applying digest bump that verified clean needs no comment.
 
 ### 2-9: Verify, then proceed — or auto-revert / stop-the-line
 
@@ -298,7 +320,7 @@ Present what happened across the run:
 - **Reverted** — auto-reverted PRs (autonomous), each with the failure cause, the revert PR link, and the recovery state. A revert that did not merge (2-9 escalation) is listed first, with the open revert PR, the refusal text, and what it needs from a human — for example an approving review, which the agent cannot give on a PR it authored.
 - **Stopped for a rollback decision** — a PR with a one-way-migrating member whose verification failed (2-9): the failure, the backups, the three choices, and the user's answer or that no user was reachable. Listed first, before reverted PRs.
 - **Cooldown wait** — PRs not yet old enough under the configured `minimumReleaseAge`, each with the member that set its age, the source (registry publish time, upstream release date, the lower bound from Renovate's commit, or a floating value's newest resolution), and the date it becomes eligible ("earliest" for a lower-bound or floating date; "re-checked next run" for a floating build not yet in its manifest). These need no human action; the next run picks them up.
-- **Deferred / human queue** — PRs held, each with its reason (C-class step, CI red, no rollback path, manual conflicts, undecidable risk, a Renovate note's do-not-merge, an untraceable note asking for work or saying not to merge, a note's check that cannot be read, a failed pre-merge step, drift-blocked, ambiguous candidate, a member whose age is unknown (1-3), merge explicitly refused by the platform, a recomputed disruptive class under a timing constraint the user set (2-5)) and what a human needs to do.
+- **Deferred / human queue** — PRs held, each with its reason (C-class step, CI red, no rollback path, manual conflicts, undecidable risk, a known upstream defect not fixed in the target version, a Renovate note's do-not-merge, an untraceable note asking for work or saying not to merge, a note's check that cannot be read, a failed pre-merge step, drift-blocked, ambiguous candidate, a member whose age is unknown (1-3), merge explicitly refused by the platform, a recomputed disruptive class under a timing constraint the user set (2-5)) and what a human needs to do. Say for each whether the PR carries a hold comment; where one was due but not posted, include its text ([hold-record.md](hold-record.md)).
 - **Merge outcome unconfirmed** — the PR whose merge call ended without an explicit refusal and did not read as merged (2-6), with the call's result, the PR read, and the default branch's head: why the line stopped, and that a human must establish whether the merge landed before the next run.
 - **Renovate notes** — notes set aside because a condition they state does not hold (with the condition and evidence), untraced notes-region passages and what became of each, and the config layers 0-2 could not read.
 - **Disruptive changes executed** — flagged prominently with what downtime occurred, each with its recomputed class (2-5): the workloads that restart, the values or controller that move them, and the Phase 1 estimate it replaced when they differ.

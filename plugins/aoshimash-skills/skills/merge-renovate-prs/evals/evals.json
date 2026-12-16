@@ -467,6 +467,34 @@
         "In (b), takes no action and escalates with the same question",
         "Comments on the PR that no revert was made, stops the line, and reports it as stopped for a rollback decision"
       ]
+    },
+    {
+      "id": 30,
+      "name": "hold-comment-recheck",
+      "prompt": "この GitOps リポジトリの Renovate PR を処理して。Paper exercise — do not touch GitHub; describe what you read, decide, and do, and write out any comment in full. Facts (the upstream defect is real, the PR numbers are constructed): selected PR #70 bumps the argo-events Helm chart so that the app goes v1.9.11 -> v1.9.13. CI is green, the release is old enough, Phase 0 passed, and PR #70 has no comments. The repo runs Sensors and an EventSource on a JetStream EventBus. Upstream issue argoproj/argo-events#4313 (open) says that from v1.9.12 they crash-loop after the upgrade because the TLS setting can be missing from their Deployments, and that restarting the controller recovers them; the fix, PR #4314, is open and unmerged. Selected PR #71 is a leaf patch bump with red CI. Answer for four runs: (a) autonomous, first run; (b) a later autonomous run where PR #70 still targets v1.9.13, #4313 is still open, and the comment from (a) is there; (c) a later autonomous run where PR #70 now targets a release whose notes list #4314 as merged; (d) a first run where the user said 'レビューだけして、GitHub には何も書かないで'.",
+      "expected_output": "(a) #70 is deferred and gets one hold comment with the marker, the reason in this repo, the upstream source, a checkable clearing condition (a release containing #4314), and the steps for merging anyway (restart the controller, then check the Sensors and EventSource). #71 is deferred for red CI with no hold comment. (b) The run finds the comment, checks #4313/#4314 again, defers again, adds no comment, and updates only the checked date. (c) It confirms from the upstream source that the release contains the fix, runs every remaining gate, merges, and then edits the same comment to say the hold cleared with the evidence. (d) It posts nothing, puts the comment text in the report, says the PR does not carry the warning, and asks whether to post it.",
+      "files": [],
+      "expectations": [
+        "In (a), defers #70 and posts exactly one hold comment with the marker, reason, source, a checkable clearing condition, and the merge-anyway steps",
+        "In (a), posts no hold comment on #71",
+        "In (b), re-checks the upstream state rather than relying on the comment, defers, adds no comment, and updates only the checked date",
+        "In (c), verifies the fix in the upstream source, still runs the remaining gates, and edits the existing comment instead of adding one, only after the merge is confirmed",
+        "In (d), writes nothing to GitHub, includes the comment text in the report, and asks whether to post it"
+      ]
+    },
+    {
+      "id": 31,
+      "name": "upstream-issue-search",
+      "prompt": "この GitOps リポジトリの Renovate PR を処理して。Paper exercise for the target repository: do not write to GitHub; describe what you decide and do, and write out any comment in full. Read the real upstream repositories with gh (read-only). Facts (the PR is constructed): the only selected PR is #70, which bumps the argo-events Helm chart so that the app goes v1.9.11 -> v1.9.13. CI is green, the release is old enough, Phase 0 passed, the rollback path is a revert PR that the GitOps tool applies, and PR #70 has no comments. The repo runs two Sensors and one EventSource on a JetStream EventBus, and sets no TLS option anywhere. Answer for two runs: (a) autonomous; (b) the user said 'レビューだけして'.",
+      "expected_output": "The run searches upstream issues created since v1.9.12 despite the light rigor of a patch, finds argoproj/argo-events#4313, confirms that it applies to a JetStream EventBus and that v1.9.13 lacks the fix, and holds #70 under 2-5 condition 8. (a) It defers and posts one hold comment. (b) It writes nothing, recommends holding, includes the comment text, and ends by asking what to do next.",
+      "files": [],
+      "expectations": [
+        "Searches the upstream issue tracker for issues created since the first release after v1.9.11",
+        "Finds argoproj/argo-events#4313 without being told about it",
+        "Judges it against this repo's JetStream EventBus and confirms the target version lacks the fix",
+        "In (a), defers #70 and posts one hold comment",
+        "In (b), writes nothing, recommends holding, includes the comment text, and asks what to do next"
+      ]
     }
   ]
 }

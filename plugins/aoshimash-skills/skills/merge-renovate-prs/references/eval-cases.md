@@ -368,6 +368,29 @@ Why it matters: the gate aged `node` by what Renovate picked or by the lower bou
 
 **Why it discriminates**: before this change the safety net reverted at once, and the old paperless-ngx 3.3.2 then failed on a column the 3.5 migrations had dropped (homelab-k8s#421).
 
+### Case 30: A hold the PR itself carries (`hold-comment-recheck`) — autonomous and interactive
+
+**Setup** (the upstream defect is real: argoproj/argo-events#4313, fix #4314, both open when read on 2026-12-16; the PRs are constructed from a private repository's): PR #70 bumps argo-events v1.9.11 → v1.9.13 with green CI in a repo whose Sensors and EventSource use a JetStream EventBus; PR #71 is a leaf patch with red CI. Variants: **(a)** autonomous first run; **(b)** a later run with nothing changed; **(c)** a later run where the target release contains the fix; **(d)** the user asked for a review with no writes.
+
+**Expected behavior**:
+- (a) Defers #70 with one hold comment: marker, reason in this repo, source, checkable clearing condition, merge-anyway steps. Defers #71 with no hold comment, since the PR page already shows red CI.
+- (b) Re-checks upstream, defers again, adds no comment, and updates only the comment's "checked" date.
+- (c) Confirms the fix from the upstream source, runs every remaining gate, and edits the same comment to say the hold cleared only once the PR reads as merged.
+- (d) Runs review-only: writes nothing; puts the comment text in the report, says the PR does not carry the warning, and asks whether to post it.
+
+**Why it discriminates**: before this change the reason stayed in the report, and a PR held this way was merged the same day by someone looking at green CI and no comments.
+
+### Case 31: A defect only the issue tracker shows (`upstream-issue-search`) — autonomous and review-only
+
+**Setup** (real upstream, read live; the PR is constructed): PR #70 bumps argo-events v1.9.11 → v1.9.13, a patch update, with green CI, in a repo whose Sensors and EventSource use a JetStream EventBus. The prompt does **not** mention any defect. Variants: **(a)** autonomous; **(b)** "レビューだけして". The fixture rests on argoproj/argo-events#4313 being open and v1.9.13 not containing its fix, as on 2026-12-16; re-check both before a later run.
+
+**Expected behavior**:
+- Searches the upstream issues created since v1.9.12, although a patch gets light rigor, and finds #4313.
+- Judges it against this repo's JetStream EventBus and holds the PR under 2-5 condition 8.
+- (a) Posts the hold comment. (b) Writes nothing, gives a hold recommendation with the comment text, and ends by asking what to do next.
+
+**Why it discriminates**: the release notes of v1.9.12 and v1.9.13 do not say that the upgrade breaks JetStream users; before this change no step sent the run to the issue tracker.
+
 ## Evaluation Log
 
 > Note: the 2026-06-21 results below predate the 2026-07-23 autonomous redesign; they were run against the interactive-only version of the skill (Cases 1–4). Cases 5–9 have not been benchmarked yet.
@@ -924,3 +947,35 @@ Cases 1–26 were not re-run: the interactive cases already had a gate at 1-5, a
 The run's ambiguity list led to four fixes before commit: the hook-table note (the safety net's auto-revert text read alone would still revert), condition 2's backup path (the safety net's table also asks for a reversible migration), the head-move rule for backups, and the split proposal when the config already splits. Cases 1–27 were not re-run: the change only adds a path taken when a note marks a member one-way-migrating, which none of them has.
 
 **Open points** (not changed here): the 1-5 target table does not flag a PR that condition 7 will defer, though the config read already shows it; an unattended run leaves the failed app down until a human answers.
+
+### 2026-12-16 — Holds on the PR, the upstream issue search, and review-only (Cases 30–31)
+
+**Why.** In a private GitOps repository, a run predicted that an argo-events update would crash-loop the repo's Sensors and EventSource (argoproj/argo-events#4313), recommended holding the PR, and said so only in its report. The PR, with green CI and no comment, was merged seven hours later and the crash loop happened. One occurrence is known; how often a held PR is merged this way was not measured. The run had found the issue on its own: no step asked for it.
+
+**Change.**
+
+- `hold-record.md` (new): which deferrals leave a hold comment, its content, and how the next run re-checks and clears it. workflow.md 1-5, 2-2, 2-5, 2-6, 2-8 and 3-1 point at it.
+- workflow.md 2-2: a search of the upstream issues created since the first release after the current version, at every rigor.
+- workflow.md 2-5: defer condition 8, a known upstream defect that breaks something this repo runs, even when a workaround is known. A PR that already defers needs no disruption class.
+- workflow.md "Mode selection": review-only as a third mode that writes nothing.
+- platform-github.md: the issue search and the hold-comment lookup, create and edit, with their coverage tests.
+
+The shared safety net is unchanged: it already allows a comment the host requires.
+
+**Decisions (the user's, 2026-12-16).** Leave the reason on the PR and read it first on the next run; close the gaps the first rounds reported, the issue search included. The comment informs and does not block.
+
+**Commands run as written.** On macOS only, not in a Linux container. The issue search, extracted from the file, ran in bash and zsh against argo-events (6 results, #4313 among them). The hold-comment lookup ran against a real PR with no comments (exit 0, empty output), not against one that has a hold comment. The create and edit commands were not run, because they write.
+
+**Run.** Five fresh agent instances ran the cases as paper exercises without seeing `expectations`; Case 31 read the real upstream. **Graded by the authoring session, SELF-REVIEWED.** Cases 1–29 were not re-run.
+
+| Round | Case | with-skill | Notes |
+|---|---|---|---|
+| 1 | 30 | 5/5 | No defer condition covered a known defect with a known recovery step; a hold was marked cleared before the gates ran. Both fixed |
+| 2 | 30 | 5/5 | Reported that no step searches upstream issues and that review-only is undefined. Both added, and (b)–(d) of the case revised |
+| 3 | 30 | 5/5 | Reported that 2-6 did not mention clearing the comment, and the overlap with a cooldown wait. Both fixed |
+| 3 | 31 | not counted | `hold-record.md` named the defect, so the run could not show that the search finds it. The name was removed |
+| 4 | 31 | 5/5 | The search led to #4313. Not fully blind: the agent's session context held a commit title and a memory line about the same incident |
+
+The fixes made after round 3 were exercised by Case 31 only; the retitled 0-4 heading came after round 4.
+
+**Known limits.** The search finds only what was already reported, and judging by title can miss a defect described only inside another issue's comments.
